@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pass-Keygen</title>
+    <style>
+      :root {
+        --bg: #f8f8f6;
+        --surface: #ffffff;
+        --line: #e8e6e1;
+        --line-strong: #d8d5cf;
+        --text: #1a1a1a;
+        --muted: #6b6b6b;
+        --accent: #1a8917;
+        --danger: #b42318;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        color: var(--text);
+        font-family: "Helvetica Neue", "Segoe UI", Arial, sans-serif;
+        background:
+          radial-gradient(circle at top left, #ffffff 0%, #f8f8f6 42%),
+          linear-gradient(180deg, #fcfcfb 0%, #f6f5f2 100%);
+      }
+
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 2.2rem 1.2rem 2.4rem;
+      }
+
+      .masthead {
+        margin-bottom: 1.6rem;
+      }
+
+      h1,
+      h2 {
+        margin: 0;
+        font-family: Georgia, "Times New Roman", serif;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      h1 {
+        font-size: clamp(2rem, 3.2vw, 2.4rem);
+        line-height: 1.15;
+      }
+
+      .lead {
+        margin: 0.65rem 0 0;
+        color: var(--muted);
+        font-size: 1rem;
+        line-height: 1.6;
+      }
+
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        background: var(--surface);
+        padding: 1.15rem 1.2rem;
+        margin-bottom: 0.95rem;
+        box-shadow: 0 1px 0 #00000006;
+        animation: fade-up 280ms ease-out both;
+      }
+
+      .card h2 {
+        font-size: 1.35rem;
+        line-height: 1.25;
+      }
+
+      .hidden {
+        display: none;
+      }
+
+      .meta {
+        margin: 0.58rem 0 0.8rem;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+
+      .row {
+        display: flex;
+        gap: 0.6rem;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+
+      .account-row {
+        margin-top: 0.75rem;
+      }
+
+      .at-sep {
+        color: var(--muted);
+        font-size: 1.05rem;
+      }
+
+      input {
+        border: 1px solid var(--line-strong);
+        border-radius: 4px;
+        padding: 0.56rem 0.62rem;
+        min-width: 140px;
+        background: #fff;
+        color: var(--text);
+        font-size: 0.95rem;
+      }
+
+      input:focus {
+        outline: 2px solid #1a891738;
+        border-color: var(--accent);
+      }
+
+      input[readonly] {
+        background: #f3f2ef;
+        color: #535353;
+      }
+
+      button {
+        border: 1px solid transparent;
+        border-radius: 999px;
+        padding: 0.56rem 1rem;
+        font-size: 0.93rem;
+        line-height: 1;
+        font-weight: 600;
+        cursor: pointer;
+        transition: transform 120ms ease, filter 120ms ease;
+      }
+
+      button:active {
+        transform: translateY(1px);
+      }
+
+      .btn-primary {
+        background: var(--accent);
+        color: #fff;
+      }
+
+      .btn-primary:hover {
+        filter: brightness(1.05);
+      }
+
+      .btn-secondary {
+        background: #fff;
+        color: #242424;
+        border-color: var(--line-strong);
+      }
+
+      .btn-secondary:hover {
+        background: #f7f7f7;
+      }
+
+      #message {
+        white-space: pre-wrap;
+        margin: 1rem 0 0;
+        color: var(--muted);
+        font-size: 0.94rem;
+        line-height: 1.55;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.92rem;
+        margin-top: 0.78rem;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 0.55rem 0.3rem;
+        border-bottom: 1px solid var(--line);
+      }
+
+      th {
+        font-weight: 600;
+        color: var(--muted);
+        font-size: 0.84rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      td {
+        word-break: break-all;
+      }
+
+      .export-cell {
+        max-width: 14rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      #doneView {
+        border-left: 4px solid var(--accent);
+      }
+
+      #errorView {
+        border-left: 4px solid var(--danger);
+      }
+
+      @keyframes fade-up {
+        from {
+          opacity: 0;
+          transform: translateY(10px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @media (max-width: 640px) {
+        main {
+          padding: 1.35rem 0.9rem 1.6rem;
+        }
+
+        .card {
+          padding: 1rem 0.92rem;
+        }
+
+        input {
+          flex: 1;
+          min-width: 120px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header class="masthead">
+        <h1>Pass-Keygen</h1>
+        <p class="lead">使用 Passkey 做一次认证，派生并交付你的密钥材料。</p>
+      </header>
+
+      <section id="planView" class="card hidden">
+        <h2>本次将生成</h2>
+        <p class="meta">请在授权前确认派生计划与导出位置。</p>
+        <table>
+          <thead>
+            <tr>
+              <th>类型</th>
+              <th>Identity</th>
+              <th>导出</th>
+            </tr>
+          </thead>
+          <tbody id="planBody">
+          </tbody>
+        </table>
+      </section>
+
+      <section id="authView" class="card">
+        <h2>使用已有 Passkey 授权</h2>
+        <p class="meta">当前账号：<span id="authAccount"></span></p>
+        <button id="authBtn" class="btn-primary" type="button">使用 Passkey 授权</button>
+      </section>
+
+      <section id="registerView" class="card">
+        <h2>注册新 Passkey</h2>
+        <p class="meta">账号由 `username@workspace` 组成。</p>
+        <div class="row account-row">
+          <input id="username" placeholder="username" />
+          <span class="at-sep">@</span>
+          <input id="workspace" placeholder="workspace" />
+        </div>
+        <div class="row" style="margin-top: 0.85rem">
+          <button id="registerBtn" class="btn-primary" type="button">注册 Passkey credential</button>
+        </div>
+      </section>
+
+      <section id="doneView" class="card hidden">
+        <h2>完成</h2>
+        <p id="doneText"></p>
+      </section>
+
+      <section id="errorView" class="card hidden">
+        <h2>错误</h2>
+        <p id="errorText"></p>
+      </section>
+
+      <p id="message"></p>
+    </main>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const port = params.get("localport");
+      if (!port) {
+        throw new Error("缺少 localport 参数，请通过 ?localport=<端口> 指定本地服务端口。");
+      }
+      const API_BASE = `http://localhost:${port}`;
+
+      let prfInput = "";
+      let accountEditable = true;
+      let derivePlan = [];
+
+      const authView = document.getElementById("authView");
+      const registerView = document.getElementById("registerView");
+      const doneView = document.getElementById("doneView");
+      const errorView = document.getElementById("errorView");
+      const doneText = document.getElementById("doneText");
+      const errorText = document.getElementById("errorText");
+      const authAccount = document.getElementById("authAccount");
+      const message = document.getElementById("message");
+      const usernameInput = document.getElementById("username");
+      const workspaceInput = document.getElementById("workspace");
+
+      function currentAccount() {
+        const username = usernameInput.value.trim();
+        const workspace = workspaceInput.value.trim();
+        return { username, workspace };
+      }
+
+      function refreshAccountLabel() {
+        const { username, workspace } = currentAccount();
+        authAccount.textContent = `${username || "-"}@${workspace || "-"}`;
+      }
+
+      function setMessage(text) {
+        message.textContent = text;
+      }
+
+      function showDone(text) {
+        doneText.textContent = text;
+        doneView.classList.remove("hidden");
+        authView.classList.add("hidden");
+        registerView.classList.add("hidden");
+        errorView.classList.add("hidden");
+      }
+
+      function showError(text) {
+        errorText.textContent = text;
+        errorView.classList.remove("hidden");
+      }
+
+      function b64urlToBuffer(value) {
+        const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+        const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+        const raw = atob(base64 + padding);
+        const bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i += 1) {
+          bytes[i] = raw.charCodeAt(i);
+        }
+        return bytes.buffer;
+      }
+
+      function bufferToB64url(buffer) {
+        const bytes = new Uint8Array(buffer);
+        let binary = "";
+        for (let i = 0; i < bytes.length; i += 1) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+      }
+
+      function prfExtension() {
+        return { prf: { eval: { first: b64urlToBuffer(prfInput) } } };
+      }
+
+      function extractPrfOutput(credential) {
+        const ext = credential.getClientExtensionResults();
+        const prfResult = ext?.prf?.results?.first;
+        if (!prfResult) {
+          throw new Error("认证器不支持 PRF 扩展，无法派生密钥。请使用支持 PRF 的认证器。");
+        }
+        return bufferToB64url(prfResult);
+      }
+
+      function decodeCreateOptions(value) {
+        const options = structuredClone(value.publicKey ?? value);
+        options.challenge = b64urlToBuffer(options.challenge);
+        options.user.id = b64urlToBuffer(options.user.id);
+        if (options.excludeCredentials) {
+          options.excludeCredentials = options.excludeCredentials.map((item) => ({
+            ...item,
+            id: b64urlToBuffer(item.id),
+          }));
+        }
+        return options;
+      }
+
+      function decodeGetOptions(value) {
+        const options = structuredClone(value.publicKey ?? value);
+        options.challenge = b64urlToBuffer(options.challenge);
+        if (options.allowCredentials) {
+          options.allowCredentials = options.allowCredentials.map((item) => ({
+            ...item,
+            id: b64urlToBuffer(item.id),
+          }));
+        }
+        return options;
+      }
+
+      function credentialToJson(credential) {
+        const response = {
+          clientDataJSON: bufferToB64url(credential.response.clientDataJSON),
+        };
+        if (credential.response.attestationObject) {
+          response.attestationObject = bufferToB64url(credential.response.attestationObject);
+        }
+        if (credential.response.authenticatorData) {
+          response.authenticatorData = bufferToB64url(credential.response.authenticatorData);
+        }
+        if (credential.response.signature) {
+          response.signature = bufferToB64url(credential.response.signature);
+        }
+        if (credential.response.userHandle) {
+          response.userHandle = bufferToB64url(credential.response.userHandle);
+        }
+        return {
+          id: credential.id,
+          rawId: bufferToB64url(credential.rawId),
+          type: credential.type,
+          response,
+        };
+      }
+
+      async function readJsonOrThrow(response) {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(body.error || `HTTP ${response.status}`);
+        }
+        return body;
+      }
+
+      async function postJson(url, payload) {
+        const res = await fetch(API_BASE + url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        return readJsonOrThrow(res);
+      }
+
+      async function registerCredential() {
+        const account = currentAccount();
+        if (!account.username || !account.workspace) {
+          throw new Error("username 与 workspace 不能为空");
+        }
+        setMessage("准备注册...");
+        const options = await postJson("/api/register/start", account);
+        const publicKey = decodeCreateOptions(options);
+        Object.assign(publicKey, { extensions: { ...publicKey.extensions, ...prfExtension() } });
+        const credential = await navigator.credentials.create({ publicKey });
+        if (!credential) {
+          throw new Error("浏览器没有返回 credential");
+        }
+        const prfOutputB64 = extractPrfOutput(credential);
+        await postJson("/api/register/finish", {
+          credential: credentialToJson(credential),
+          prf_output: prfOutputB64,
+        });
+        showDone("PRF 密钥派生完成，可关闭此页面。");
+        setMessage("已通过注册获取 PRF 输出，服务端即将关闭。");
+      }
+
+      async function authenticate() {
+        setMessage("准备授权...");
+        const options = await postJson("/api/auth/start", {});
+        const publicKey = decodeGetOptions(options);
+        Object.assign(publicKey, { extensions: { ...publicKey.extensions, ...prfExtension() } });
+        const credential = await navigator.credentials.get({ publicKey });
+        if (!credential) {
+          throw new Error("授权被取消或未返回 credential");
+        }
+        const prfOutputB64 = extractPrfOutput(credential);
+        await postJson("/api/auth/finish", {
+          prf_output: prfOutputB64,
+        });
+        showDone("PRF 密钥派生完成，可关闭此页面。");
+        setMessage("已通过已有 Passkey 获取 PRF 输出，服务端即将关闭。");
+      }
+
+      async function init() {
+        let res;
+        try {
+          res = await fetch(API_BASE + "/api/config");
+        } catch (e) {
+          const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+          if (isSafari) {
+            throw new Error(
+              "无法连接本地服务。Safari 不支持从 HTTPS 页面访问本地 HTTP 服务（WebKit Bug #171934），建议使用 Chrome 或 Firefox 打开此页面。"
+            );
+          }
+          throw e;
+        }
+        const config = await readJsonOrThrow(res);
+
+        prfInput = config.prf_input || "";
+        accountEditable = !!(config.account_editable);
+        derivePlan = config.derive_plan || [];
+
+        usernameInput.value = config.username || "";
+        workspaceInput.value = config.workspace || "default";
+
+        if (!accountEditable) {
+          usernameInput.readOnly = true;
+          workspaceInput.readOnly = true;
+        }
+
+        if (derivePlan.length > 0) {
+          const planBody = document.getElementById("planBody");
+          for (const item of derivePlan) {
+            const tr = document.createElement("tr");
+            const tdType = document.createElement("td");
+            tdType.textContent = item.key_type;
+            const tdIdentity = document.createElement("td");
+            tdIdentity.textContent = item.identity;
+            const tdExport = document.createElement("td");
+            tdExport.className = "export-cell";
+            tdExport.title = item.export_target;
+            tdExport.textContent = item.export_target;
+            tr.appendChild(tdType);
+            tr.appendChild(tdIdentity);
+            tr.appendChild(tdExport);
+            planBody.appendChild(tr);
+          }
+          document.getElementById("planView").classList.remove("hidden");
+        }
+
+        refreshAccountLabel();
+        usernameInput.addEventListener("input", refreshAccountLabel);
+        workspaceInput.addEventListener("input", refreshAccountLabel);
+        doneView.classList.add("hidden");
+        errorView.classList.add("hidden");
+
+        if (!window.PublicKeyCredential) {
+          throw new Error("当前浏览器不支持 WebAuthn");
+        }
+        setMessage("请点击「使用 Passkey 授权」；若尚未注册，请在下方注册新 credential。");
+      }
+
+      document.getElementById("registerBtn").addEventListener("click", async () => {
+        try {
+          await registerCredential();
+        } catch (error) {
+          showError(error.message || String(error));
+        }
+      });
+      document.getElementById("authBtn").addEventListener("click", async () => {
+        try {
+          await authenticate();
+        } catch (error) {
+          showError(error.message || String(error));
+        }
+      });
+
+      init().catch((error) => showError(error.message || String(error)));
+    </script>
+  </body>
+</html>

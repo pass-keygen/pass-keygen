@@ -1,0 +1,27 @@
+name: Test
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  cargo-test:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - uses: awalsh128/cache-apt-pkgs-action@latest
+      with:
+        packages: nettle-dev
+        version: 1.0
+    - name: Setup Rust cache
+      uses: Swatinem/rust-cache@v2
+    - name: Test
+      run: cargo test --locked --workspace --all-targets

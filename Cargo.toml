@@ -1,0 +1,53 @@
+[package]
+name = "pass-keygen"
+version = "0.1.0"
+edition = "2024"
+repository = "https://github.com/0x5459/pass-keygen"
+license = "Apache-2.0"
+description = "Deterministic key derivation powered by WebAuthn Passkeys."
+keywords = ["webauthn", "passkey", "deterministic", "key", "derivation"]
+categories = ["security"]
+authors = ["0x5459 <0x5459@gmail.com>"]
+homepage = "https://github.com/0x5459/pass-keygen"
+
+[package.metadata.wix]
+upgrade-guid = "45C16574-EAEE-42BE-85D0-624D047DBC44"
+path-guid = "8EFB559E-2793-42C4-8351-2235703E3B5B"
+license = false
+eula = false
+
+[dependencies]
+snafu = "0.8.9"
+axum = { version = "0.8.8", features = ["http2"] }
+webauthn-rs = { version = "0.5.4", features = ["conditional-ui"] }
+tower-http = { version = "0.6", features = ["cors"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+serde = { version = "1", features = ["derive"] }
+base64 = "0.22"
+url = "2"
+uuid = { version = "1.21.0", features = ["v4"] }
+whoami = "2.1.1"
+clap = { version = "4.5.58", features = ["derive", "env", "string"] }
+unicode-normalization = "0.1.25"
+hex = "0.4.3"
+zeroize = "1.8.2"
+bip39 = { version = "2.2.2", features = ["zeroize"] }
+ssh-key = { version = "0.6.6", features = ["ed25519"] }
+secrecy = "0.10.3"
+home = "0.5.12"
+hkdf = "0.12.4"
+sha2 = "0.10.9"
+webbrowser = "1.1.0"
+rpassword = "7.4.0"
+sequoia-openpgp = "2.2.0"
+serde_yaml = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[build-dependencies]
+vergen = { version = "9.1.0", features = ["build"] }
+vergen-git2 = "9.1.0"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
