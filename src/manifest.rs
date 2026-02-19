@@ -531,9 +531,10 @@ fn write_single_export(
 
             #[cfg(unix)]
             if let Some(mode_str) = file_export.mode.as_deref()
-                && primary_needs_write {
-                    apply_unix_mode(&file_path, mode_str);
-                }
+                && primary_needs_write
+            {
+                apply_unix_mode(&file_path, mode_str);
+            }
         }
     }
 

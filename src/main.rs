@@ -50,7 +50,7 @@ struct Cli {
     root_secret_from: RootSecretFrom,
     /// WebAuthn Relying Party origin URL.
     /// The server uses this as the RP origin and opens the remote page with ?port=<local_port>.
-    #[arg(long, default_value = "https://pass-keygen.github.io/")]
+    #[arg(long, default_value = "https://pass-keygen.github.io/pass-keygen/")]
     rp_origin: String,
     /// Try opening browser automatically for authorization.
     #[arg(long, action = clap::ArgAction::Set, default_value_t = true)]
