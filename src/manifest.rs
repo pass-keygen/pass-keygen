@@ -120,26 +120,33 @@ pub(crate) enum Error {
         source: std::io::Error,
     },
 
-    #[snafu(display("keys[{index}].export[{export_index}]: failed to run command: {source}"))]
+    #[snafu(display(
+        "keys[{index}].export[{export_index}]: failed to run command `{command}`: {source}"
+    ))]
     CommandSpawn {
         index: usize,
         export_index: usize,
+        command: String,
         source: std::io::Error,
     },
 
     #[snafu(display(
-        "keys[{index}].export[{export_index}]: failed to write to command stdin: {source}"
+        "keys[{index}].export[{export_index}]: failed to write to command `{command}` stdin: {source}"
     ))]
     CommandWrite {
         index: usize,
         export_index: usize,
+        command: String,
         source: std::io::Error,
     },
 
-    #[snafu(display("keys[{index}].export[{export_index}]: command exited with {status}"))]
+    #[snafu(display(
+        "keys[{index}].export[{export_index}]: command `{command}` exited with {status}"
+    ))]
     CommandFailed {
         index: usize,
         export_index: usize,
+        command: String,
         status: std::process::ExitStatus,
     },
 }
@@ -561,6 +568,8 @@ fn pipe_to_command(
         })
         .collect();
 
+    let command_display = cmd.join(" ");
+
     let mut child = Command::new(&cmd[0])
         .args(&args)
         .stdin(Stdio::piped())
@@ -568,6 +577,7 @@ fn pipe_to_command(
         .context(CommandSpawnSnafu {
             index,
             export_index,
+            command: &command_display,
         })?;
 
     child
@@ -578,17 +588,20 @@ fn pipe_to_command(
         .context(CommandWriteSnafu {
             index,
             export_index,
+            command: &command_display,
         })?;
 
     let status = child.wait().context(CommandSpawnSnafu {
         index,
         export_index,
+        command: &command_display,
     })?;
 
     if !status.success() {
         return CommandFailedSnafu {
             index,
             export_index,
+            command: command_display,
             status,
         }
         .fail();
