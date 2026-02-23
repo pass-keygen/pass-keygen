@@ -7,6 +7,7 @@ use secrecy::SecretString;
 use snafu::{ResultExt, Snafu};
 
 mod auth;
+mod extension;
 mod keygen;
 mod manifest;
 mod protocol;
@@ -191,17 +192,17 @@ async fn build_derive_plan(cli: &Cli) -> Result<DerivePlanContext, Error> {
     // Single subcommand — build a one-item plan. Account always editable (from CLI).
     let item = match cli.command {
         Some(Commands::Ssh(ref args)) => DerivePlanItem {
-            key_type: KeyType::Ssh,
+            key_type: KeyType::new("ssh"),
             identity: args.identity.clone(),
             export_target: args.output.display().to_string(),
         },
         Some(Commands::Gpg(ref args)) => DerivePlanItem {
-            key_type: KeyType::Gpg,
+            key_type: KeyType::new("gpg"),
             identity: args.identity.clone(),
             export_target: "stdout".to_owned(),
         },
         Some(Commands::Bip39(ref args)) => DerivePlanItem {
-            key_type: KeyType::Bip39,
+            key_type: KeyType::new("bip39"),
             identity: args.identity.clone().unwrap_or_default(),
             export_target: "stdout".to_owned(),
         },

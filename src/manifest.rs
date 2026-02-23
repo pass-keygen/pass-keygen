@@ -1,8 +1,6 @@
 use std::collections::HashSet;
 use std::fmt;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use secrecy::SecretSlice;
@@ -11,7 +9,8 @@ use snafu::{ResultExt, Snafu};
 
 use serde::Serialize;
 
-use crate::keygen::{DerivedKey, bip39, gpg, ssh};
+use crate::extension::ExtensionRegistry;
+use crate::keygen::DerivedKey;
 
 // ---------------------------------------------------------------------------
 // Derive plan (display-only, passed to the web UI)
@@ -77,14 +76,11 @@ pub(crate) enum Error {
     #[snafu(display("keys[{index}]: unsupported derive version \"{version}\", expected \"v1\""))]
     UnsupportedDeriveVersion { index: usize, version: String },
 
-    #[snafu(display("keys[{index}]: {source}"))]
-    SshKeygen { index: usize, source: ssh::Error },
-
-    #[snafu(display("keys[{index}]: {source}"))]
-    GpgKeygen { index: usize, source: gpg::Error },
-
-    #[snafu(display("keys[{index}]: {source}"))]
-    Bip39Keygen { index: usize, source: bip39::Error },
+    #[snafu(display("keys[{index}]: derive failed: {source}"))]
+    DeriveError {
+        index: usize,
+        source: crate::extension::Error,
+    },
 
     #[snafu(display("keys[{index}].export[{export_index}]: export.command must not be empty"))]
     EmptyCommand { index: usize, export_index: usize },
@@ -92,63 +88,11 @@ pub(crate) enum Error {
     #[snafu(display("keys[{index}]: export array must not be empty"))]
     EmptyExportArray { index: usize },
 
-    #[snafu(display(
-        "keys[{index}].export[{export_index}]: {} already exists, use --force to overwrite",
-        path.display()
-    ))]
-    OutputExists {
-        index: usize,
-        export_index: usize,
-        path: PathBuf,
-    },
+    #[snafu(display("keys[{index}].export[{export_index}]: extension name must not be empty"))]
+    EmptyExtensionName { index: usize, export_index: usize },
 
-    #[snafu(display(
-        "keys[{index}].export[{export_index}]: failed to write export file: {source}"
-    ))]
-    WriteExportFile {
-        index: usize,
-        export_index: usize,
-        source: std::io::Error,
-    },
-
-    #[snafu(display(
-        "keys[{index}].export[{export_index}]: failed to read existing export file: {source}"
-    ))]
-    ReadExportFile {
-        index: usize,
-        export_index: usize,
-        source: std::io::Error,
-    },
-
-    #[snafu(display(
-        "keys[{index}].export[{export_index}]: failed to run command `{command}`: {source}"
-    ))]
-    CommandSpawn {
-        index: usize,
-        export_index: usize,
-        command: String,
-        source: std::io::Error,
-    },
-
-    #[snafu(display(
-        "keys[{index}].export[{export_index}]: failed to write to command `{command}` stdin: {source}"
-    ))]
-    CommandWrite {
-        index: usize,
-        export_index: usize,
-        command: String,
-        source: std::io::Error,
-    },
-
-    #[snafu(display(
-        "keys[{index}].export[{export_index}]: command `{command}` exited with {status}"
-    ))]
-    CommandFailed {
-        index: usize,
-        export_index: usize,
-        command: String,
-        status: std::process::ExitStatus,
-    },
+    #[snafu(display("{count} export(s) failed (see warnings above)"))]
+    ExportsFailed { count: usize },
 }
 
 // ---------------------------------------------------------------------------
@@ -171,21 +115,28 @@ pub(crate) struct KeyEntry {
     pub export: Option<ExportArray>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum KeyType {
-    Ssh,
-    Gpg,
-    Bip39,
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(transparent)]
+pub(crate) struct KeyType(String);
+
+impl KeyType {
+    pub fn new(s: &str) -> Self {
+        Self(s.to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    #[allow(dead_code)]
+    pub fn is_builtin(&self) -> bool {
+        matches!(self.0.as_str(), "ssh" | "gpg" | "bip39")
+    }
 }
 
 impl fmt::Display for KeyType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            KeyType::Ssh => write!(f, "ssh"),
-            KeyType::Gpg => write!(f, "gpg"),
-            KeyType::Bip39 => write!(f, "bip39"),
-        }
+        write!(f, "{}", self.0)
     }
 }
 
@@ -195,6 +146,20 @@ pub(crate) struct DeriveSpec {
     pub key_type: KeyType,
     pub version: String,
     pub inputs: DeriveInputs,
+    /// For custom algorithm extensions: name of the extension to use for derivation.
+    /// Defaults to the key_type value if not specified.
+    #[serde(default)]
+    pub extension: Option<String>,
+    /// Explicit binary path for the extension subprocess.
+    #[serde(default)]
+    pub extension_binary: Option<String>,
+    /// Extra configuration passed to the extension.
+    #[serde(default = "default_json_null")]
+    pub extension_config: serde_json::Value,
+}
+
+fn default_json_null() -> serde_json::Value {
+    serde_json::Value::Null
 }
 
 #[derive(Debug, Deserialize)]
@@ -236,8 +201,24 @@ pub(crate) struct FileExport {
 }
 
 #[derive(Debug, Deserialize)]
+pub(crate) struct ExtensionExport {
+    pub extension: String,
+    #[serde(default)]
+    pub binary: Option<String>,
+    #[serde(default = "default_json_null")]
+    pub config: serde_json::Value,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub timeout_secs: Option<u64>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub max_retries: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum ExportSpec {
+    Extension(ExtensionExport),
     Command(CommandExport),
     File(FileExport),
 }
@@ -299,11 +280,14 @@ impl Manifest {
         }
         let mut key_inputs = HashSet::new();
         for (index, key) in self.keys.iter().enumerate() {
-            let unique_key = (key.derive.key_type, key.derive.inputs.identity.clone());
+            let unique_key = (
+                key.derive.key_type.clone(),
+                key.derive.inputs.identity.clone(),
+            );
             if !key_inputs.insert(unique_key) {
                 return DuplicateKeySnafu {
                     index,
-                    key_type: key.derive.key_type,
+                    key_type: key.derive.key_type.clone(),
                     identity: key.derive.inputs.identity.clone(),
                 }
                 .fail();
@@ -326,14 +310,22 @@ impl Manifest {
 
                 // Validate each export in the array
                 for (export_idx, export_spec) in export_array.iter().enumerate() {
-                    if let ExportSpec::Command(cmd_export) = export_spec
-                        && cmd_export.command.is_empty()
-                    {
-                        return EmptyCommandSnafu {
-                            index,
-                            export_index: export_idx,
+                    match export_spec {
+                        ExportSpec::Command(cmd_export) if cmd_export.command.is_empty() => {
+                            return EmptyCommandSnafu {
+                                index,
+                                export_index: export_idx,
+                            }
+                            .fail();
                         }
-                        .fail();
+                        ExportSpec::Extension(ext_export) if ext_export.extension.is_empty() => {
+                            return EmptyExtensionNameSnafu {
+                                index,
+                                export_index: export_idx,
+                            }
+                            .fail();
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -352,7 +344,7 @@ impl Manifest {
         self.keys
             .iter()
             .map(|key| DerivePlanItem {
-                key_type: key.derive.key_type,
+                key_type: key.derive.key_type.clone(),
                 identity: key.derive.inputs.identity.clone(),
                 export_target: describe_export(key.export.as_ref()),
             })
@@ -369,6 +361,7 @@ fn describe_export(export: Option<&ExportArray>) -> String {
                 .map(|spec| match spec {
                     ExportSpec::File(f) => f.path.clone(),
                     ExportSpec::Command(c) => format!("command: {}", c.command.join(" ")),
+                    ExportSpec::Extension(e) => format!("extension: {}", e.extension),
                 })
                 .collect();
             targets.join(", ")
@@ -415,6 +408,9 @@ pub(crate) fn execute_manifest(
     seed: &SecretSlice<u8>,
     force: bool,
 ) -> Result<(), Error> {
+    let mut registry = ExtensionRegistry::new(force);
+    let mut failures: Vec<String> = Vec::new();
+
     for (index, key) in manifest.keys.iter().enumerate() {
         eprintln!(
             "[manifest] deriving keys[{index}] (type={}, identity={})",
@@ -422,22 +418,30 @@ pub(crate) fn execute_manifest(
         );
 
         let identity = &key.derive.inputs.identity;
-        let derived = match key.derive.key_type {
-            KeyType::Ssh => {
-                ssh::derive_key_bytes(identity, seed).context(SshKeygenSnafu { index })?
-            }
-            KeyType::Gpg => {
-                gpg::derive_key_bytes(identity, seed).context(GpgKeygenSnafu { index })?
-            }
-            KeyType::Bip39 => {
-                bip39::derive_key_bytes(identity, seed).context(Bip39KeygenSnafu { index })?
-            }
-        };
+
+        // Derive key via extension registry (built-in or external)
+        let derive_ext_name = key
+            .derive
+            .extension
+            .as_deref()
+            .unwrap_or(key.derive.key_type.as_str());
+        let ext = registry
+            .get_derive(derive_ext_name, key.derive.extension_binary.as_deref())
+            .context(DeriveSnafu { index })?;
+        let derived = ext
+            .derive(identity, seed, &key.derive.extension_config)
+            .context(DeriveSnafu { index })?;
 
         // Export to all configured targets, or stdout if none specified
         if let Some(ref export_array) = key.export {
             for (export_idx, export_spec) in export_array.iter().enumerate() {
-                write_single_export(&derived, export_spec, index, export_idx, force)?;
+                let result = dispatch_export(&mut registry, export_spec, &key.derive, &derived);
+                if let Err(e) = result {
+                    let msg = format!("keys[{index}].export[{export_idx}]: {e}");
+                    eprintln!("[manifest] WARNING: {msg}");
+                    failures.push(msg);
+                    // Continue to next export
+                }
             }
         } else {
             // No export spec — print primary data to stdout
@@ -449,160 +453,15 @@ pub(crate) fn execute_manifest(
         }
     }
 
-    Ok(())
-}
+    registry.shutdown_all();
 
-/// Write derived key data to a single export target.
-fn write_single_export(
-    derived: &DerivedKey,
-    export: &ExportSpec,
-    index: usize,
-    export_index: usize,
-    force: bool,
-) -> Result<(), Error> {
-    let (primary_data, public_data) = match derived {
-        DerivedKey::KeyPair {
-            private_key,
-            public_key,
-        } => (private_key.as_slice(), Some(public_key.as_slice())),
-        DerivedKey::Blob(data) => (data.as_slice(), None),
-    };
-
-    match export {
-        ExportSpec::Command(cmd_export) => {
-            pipe_to_command(&cmd_export.command, primary_data, index, export_index)?;
+    if !failures.is_empty() {
+        eprintln!("\n[manifest] Export failures:");
+        for f in &failures {
+            eprintln!("  - {f}");
         }
-        ExportSpec::File(file_export) => {
-            let file_path = expand_tilde(&file_export.path);
-
-            // Determine whether the primary file needs writing.
-            let primary_needs_write = if file_path.exists() {
-                let existing = std::fs::read(&file_path).context(ReadExportFileSnafu {
-                    index,
-                    export_index,
-                })?;
-                if existing == primary_data {
-                    false // content identical, skip
-                } else if !force {
-                    return OutputExistsSnafu {
-                        index,
-                        export_index,
-                        path: file_path,
-                    }
-                    .fail();
-                } else {
-                    true // force overwrite
-                }
-            } else {
-                true // file does not exist, write it
-            };
-
-            if primary_needs_write {
-                std::fs::write(&file_path, primary_data).context(WriteExportFileSnafu {
-                    index,
-                    export_index,
-                })?;
-            }
-
-            // Handle the .pub file independently.
-            if let Some(pub_data) = public_data {
-                let pub_path = file_path.with_extension("pub");
-                let pub_needs_write = if pub_path.exists() {
-                    let existing = std::fs::read(&pub_path).context(ReadExportFileSnafu {
-                        index,
-                        export_index,
-                    })?;
-                    if existing == pub_data {
-                        false
-                    } else if !force {
-                        return OutputExistsSnafu {
-                            index,
-                            export_index,
-                            path: pub_path,
-                        }
-                        .fail();
-                    } else {
-                        true
-                    }
-                } else {
-                    true
-                };
-
-                if pub_needs_write {
-                    std::fs::write(&pub_path, pub_data).context(WriteExportFileSnafu {
-                        index,
-                        export_index,
-                    })?;
-                }
-            }
-
-            #[cfg(unix)]
-            if let Some(mode_str) = file_export.mode.as_deref()
-                && primary_needs_write
-            {
-                apply_unix_mode(&file_path, mode_str);
-            }
-        }
-    }
-
-    Ok(())
-}
-
-/// Pipe data to a command via stdin.
-fn pipe_to_command(
-    cmd: &[String],
-    data: &[u8],
-    index: usize,
-    export_index: usize,
-) -> Result<(), Error> {
-    // Expand ~ in path-like arguments so Command (no shell) receives absolute paths.
-    // Only expand "~" or "~/..." (current user's home); skip "~user" (unsupported).
-    let args: Vec<String> = cmd[1..]
-        .iter()
-        .map(|arg| {
-            if arg == "~" || arg.starts_with("~/") {
-                expand_tilde(arg).display().to_string()
-            } else {
-                arg.clone()
-            }
-        })
-        .collect();
-
-    let command_display = cmd.join(" ");
-
-    let mut child = Command::new(&cmd[0])
-        .args(&args)
-        .stdin(Stdio::piped())
-        .spawn()
-        .context(CommandSpawnSnafu {
-            index,
-            export_index,
-            command: &command_display,
-        })?;
-
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(data)
-        .context(CommandWriteSnafu {
-            index,
-            export_index,
-            command: &command_display,
-        })?;
-
-    let status = child.wait().context(CommandSpawnSnafu {
-        index,
-        export_index,
-        command: &command_display,
-    })?;
-
-    if !status.success() {
-        return CommandFailedSnafu {
-            index,
-            export_index,
-            command: command_display,
-            status,
+        return ExportsFailedSnafu {
+            count: failures.len(),
         }
         .fail();
     }
@@ -610,42 +469,33 @@ fn pipe_to_command(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+/// Convert an ExportSpec to an extension call with appropriate config.
+fn dispatch_export(
+    registry: &mut ExtensionRegistry,
+    spec: &ExportSpec,
+    derive: &DeriveSpec,
+    derived: &DerivedKey,
+) -> Result<(), crate::extension::Error> {
+    let key_type = derive.key_type.as_str();
+    let identity = &derive.inputs.identity;
 
-/// Expand a leading `~` to the user's home directory.
-fn expand_tilde(path: &str) -> PathBuf {
-    if let Some(mut rest) = path.strip_prefix("~")
-        && let Some(home) = home::home_dir()
-    {
-        rest = rest.trim_start_matches('/');
-        if rest.is_empty() {
-            return home;
+    match spec {
+        ExportSpec::File(f) => {
+            let config = serde_json::json!({"path": f.path, "mode": f.mode});
+            let ext = registry.get_export("file", None)?;
+            ext.export(key_type, identity, derived, &config)?;
         }
-        return home.join(rest);
+        ExportSpec::Command(c) => {
+            let config = serde_json::json!({"command": c.command});
+            let ext = registry.get_export("command", None)?;
+            ext.export(key_type, identity, derived, &config)?;
+        }
+        ExportSpec::Extension(e) => {
+            let ext = registry.get_export(&e.extension, e.binary.as_deref())?;
+            ext.export(key_type, identity, derived, &e.config)?;
+        }
     }
-    PathBuf::from(path)
-}
-
-/// Parse an octal mode string (e.g. "0600", "600", "0o600") and apply it.
-#[cfg(unix)]
-fn apply_unix_mode(path: &Path, mode_str: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
-    if let Some(mode) = parse_octal_mode(mode_str) {
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
-    }
-}
-
-#[cfg(unix)]
-fn parse_octal_mode(s: &str) -> Option<u32> {
-    let s = s.trim();
-    let digits = s
-        .strip_prefix("0o")
-        .or_else(|| s.strip_prefix('0'))
-        .unwrap_or(s);
-    u32::from_str_radix(digits, 8).ok()
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -683,7 +533,7 @@ keys:
         let m = parse_and_validate(yaml).unwrap();
         assert_eq!(m.version, 1);
         assert_eq!(m.keys.len(), 1);
-        assert_eq!(m.keys[0].derive.key_type, KeyType::Ssh);
+        assert_eq!(m.keys[0].derive.key_type, KeyType::new("ssh"));
         assert_eq!(m.keys[0].derive.version, "v1");
         assert_eq!(m.keys[0].derive.inputs.identity, "github.com");
 
@@ -723,9 +573,9 @@ keys:
 "#;
         let m = parse_and_validate(yaml).unwrap();
         assert_eq!(m.keys.len(), 3);
-        assert_eq!(m.keys[0].derive.key_type, KeyType::Ssh);
-        assert_eq!(m.keys[1].derive.key_type, KeyType::Gpg);
-        assert_eq!(m.keys[2].derive.key_type, KeyType::Bip39);
+        assert_eq!(m.keys[0].derive.key_type, KeyType::new("ssh"));
+        assert_eq!(m.keys[1].derive.key_type, KeyType::new("gpg"));
+        assert_eq!(m.keys[2].derive.key_type, KeyType::new("bip39"));
     }
 
     #[test]
@@ -814,20 +664,20 @@ keys:
     }
 
     #[test]
-    fn reject_unsupported_derive_type() {
+    fn valid_custom_derive_type() {
         let yaml = r#"
 version: 1
 
 keys:
   - derive:
-      type: rsa
+      type: age
       version: v1
       inputs:
         identity: example.com
 "#;
-        let err = parse_and_validate(yaml).unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("parse manifest YAML"), "got: {msg}");
+        let m = parse_and_validate(yaml).unwrap();
+        assert_eq!(m.keys[0].derive.key_type, KeyType::new("age"));
+        assert!(!m.keys[0].derive.key_type.is_builtin());
     }
 
     #[test]
@@ -1010,6 +860,9 @@ keys:
 
     // -- expand_tilde -----------------------------------------------------
 
+    use crate::extension::builtin_file::expand_tilde;
+    use std::path::PathBuf;
+
     #[test]
     fn expand_tilde_with_home_prefix() {
         let result = expand_tilde("~/foo/bar");
@@ -1041,7 +894,7 @@ keys:
 
     #[cfg(unix)]
     mod unix_mode_tests {
-        use super::*;
+        use crate::extension::builtin_file::parse_octal_mode;
 
         #[test]
         fn parse_c_style_octal() {
